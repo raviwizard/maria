@@ -1,0 +1,375 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+
+local player = Players.LocalPlayer
+local savedCoords = {} -- { {name = "Ponto 1", cf = CFrame} }
+
+local flying = false
+local flySpeed = 65
+local carryTarget = nil
+local flyConn = nil
+local noclipConn = nil
+
+-- Helpers de personagem
+local function getCharacter()
+	return player.Character or player.CharacterAdded:Wait()
+end
+
+local function getRoot()
+	local char = getCharacter()
+	return char:FindFirstChild("HumanoidRootPart")
+end
+
+local function getHumanoid()
+	local char = getCharacter()
+	return char:FindFirstChildOfClass("Humanoid")
+end
+
+local function setNoclip(enabled)
+	if noclipConn then
+		noclipConn:Disconnect()
+		noclipConn = nil
+	end
+	if enabled then
+		noclipConn = RunService.Stepped:Connect(function()
+			local char = player.Character
+			if not char then return end
+			for _, part in ipairs(char:GetDescendants()) do
+				if part:IsA("BasePart") then
+					part.CanCollide = false
+				end
+			end
+		end)
+	end
+end
+
+local function stopFlight()
+	flying = false
+	if flyConn then
+		flyConn:Disconnect()
+		flyConn = nil
+	end
+	setNoclip(false)
+	local hum = getHumanoid()
+	if hum then
+		hum.PlatformStand = false
+	end
+	local root = getRoot()
+	if root then
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.AssemblyAngularVelocity = Vector3.zero
+	end
+end
+
+-- Tenta puxar outro jogador pro seu CFrame (funciona apenas se o jogo permitir ownership)
+local function updateCarry(root)
+	if not carryTarget or not carryTarget.Parent then return end
+	local tChar = carryTarget.Character
+	local tRoot = tChar and tChar:FindFirstChild("HumanoidRootPart")
+	if tRoot then
+		pcall(function()
+			tRoot.CFrame = root.CFrame * CFrame.new(0, 0, -3)
+			tRoot.AssemblyLinearVelocity = Vector3.zero
+		end)
+	end
+end
+
+local function instantTP(cf)
+	stopFlight()
+	local root = getRoot()
+	if not root then return end
+	root.AssemblyLinearVelocity = Vector3.zero
+	root.CFrame = cf + Vector3.new(0, 2, 0)
+	updateCarry(root)
+end
+
+local function flyTo(cf, onDone)
+	stopFlight()
+	local root = getRoot()
+	local hum = getHumanoid()
+	if not root or not hum then return end
+
+	flying = true
+	hum.PlatformStand = true
+	setNoclip(true)
+
+	local targetPos = cf.Position + Vector3.new(0, 2, 0)
+
+	flyConn = RunService.Heartbeat:Connect(function(dt)
+		if not flying then return end
+		local currentRoot = getRoot()
+		if not currentRoot then
+			stopFlight()
+			return
+		end
+
+		local currentPos = currentRoot.Position
+		local delta = targetPos - currentPos
+		local dist = delta.Magnitude
+
+		if dist <= 2.5 then
+			currentRoot.CFrame = CFrame.lookAt(targetPos, targetPos + cf.LookVector)
+			stopFlight()
+			if onDone then onDone() end
+			return
+		end
+
+		local step = math.min(dist, flySpeed * dt)
+		local nextPos = currentPos + delta.Unit * step
+		currentRoot.AssemblyLinearVelocity = Vector3.zero
+		currentRoot.CFrame = CFrame.lookAt(nextPos, targetPos)
+		updateCarry(currentRoot)
+	end)
+end
+
+-- GUI compacta
+local oldGui = player:FindFirstChildOfClass("PlayerGui") and player.PlayerGui:FindFirstChild("HackDaMaluGui")
+if oldGui then oldGui:Destroy() end
+
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "HackDaMaluGui"
+screenGui.ResetOnSpawn = false
+screenGui.Parent = player:WaitForChild("PlayerGui")
+
+local main = Instance.new("Frame")
+main.Size = UDim2.new(0, 240, 0, 250)
+main.Position = UDim2.new(0.03, 0, 0.25, 0)
+main.BackgroundColor3 = Color3.fromRGB(18, 16, 26)
+main.BorderSizePixel = 0
+main.Active = true
+main.Draggable = true
+main.Parent = screenGui
+
+local corner = Instance.new("UICorner")
+corner.CornerRadius = UDim.new(0, 8)
+corner.Parent = main
+
+local header = Instance.new("Frame")
+header.Size = UDim2.new(1, 0, 0, 28)
+header.BackgroundColor3 = Color3.fromRGB(45, 22, 82)
+header.BorderSizePixel = 0
+header.Parent = main
+
+local hCorner = Instance.new("UICorner")
+hCorner.CornerRadius = UDim.new(0, 8)
+hCorner.Parent = header
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, -60, 1, 0)
+title.Position = UDim2.new(0, 8, 0, 0)
+title.BackgroundTransparency = 1
+title.Text = "Hack da Malu"
+title.TextColor3 = Color3.fromRGB(240, 230, 255)
+title.Font = Enum.Font.GothamBold
+title.TextSize = 12
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Parent = header
+
+local minBtn = Instance.new("TextButton")
+minBtn.Size = UDim2.new(0, 24, 0, 22)
+minBtn.Position = UDim2.new(1, -52, 0, 3)
+minBtn.BackgroundColor3 = Color3.fromRGB(70, 40, 120)
+minBtn.Text = "-"
+minBtn.TextColor3 = Color3.new(1, 1, 1)
+minBtn.Font = Enum.Font.GothamBold
+minBtn.TextSize = 14
+minBtn.Parent = header
+
+local closeBtn = Instance.new("TextButton")
+closeBtn.Size = UDim2.new(0, 22, 0, 22)
+closeBtn.Position = UDim2.new(1, -25, 0, 3)
+closeBtn.BackgroundColor3 = Color3.fromRGB(120, 35, 55)
+closeBtn.Text = "X"
+closeBtn.TextColor3 = Color3.new(1, 1, 1)
+closeBtn.Font = Enum.Font.GothamBold
+closeBtn.TextSize = 11
+closeBtn.Parent = header
+
+local body = Instance.new("Frame")
+body.Size = UDim2.new(1, -12, 1, -36)
+body.Position = UDim2.new(0, 6, 0, 32)
+body.BackgroundTransparency = 1
+body.Parent = main
+
+local saveBtn = Instance.new("TextButton")
+saveBtn.Size = UDim2.new(0.48, 0, 0, 24)
+saveBtn.BackgroundColor3 = Color3.fromRGB(95, 45, 175)
+saveBtn.Text = "Salvar Coord"
+saveBtn.TextColor3 = Color3.new(1, 1, 1)
+saveBtn.Font = Enum.Font.GothamBold
+saveBtn.TextSize = 11
+saveBtn.Parent = body
+
+local stopBtn = Instance.new("TextButton")
+stopBtn.Size = UDim2.new(0.48, 0, 0, 24)
+stopBtn.Position = UDim2.new(0.52, 0, 0, 0)
+stopBtn.BackgroundColor3 = Color3.fromRGB(60, 55, 75)
+stopBtn.Text = "Parar Voo"
+stopBtn.TextColor3 = Color3.new(1, 1, 1)
+stopBtn.Font = Enum.Font.GothamBold
+stopBtn.TextSize = 11
+stopBtn.Parent = body
+
+local speedBox = Instance.new("TextBox")
+speedBox.Size = UDim2.new(0.48, 0, 0, 22)
+speedBox.Position = UDim2.new(0, 0, 0, 28)
+speedBox.BackgroundColor3 = Color3.fromRGB(32, 29, 45)
+speedBox.Text = tostring(flySpeed)
+speedBox.PlaceholderText = "Vel. voo"
+speedBox.TextColor3 = Color3.new(1, 1, 1)
+speedBox.Font = Enum.Font.Gotham
+speedBox.TextSize = 11
+speedBox.Parent = body
+
+local carryBox = Instance.new("TextBox")
+carryBox.Size = UDim2.new(0.48, 0, 0, 22)
+carryBox.Position = UDim2.new(0.52, 0, 0, 28)
+carryBox.BackgroundColor3 = Color3.fromRGB(32, 29, 45)
+carryBox.Text = ""
+carryBox.PlaceholderText = "Levar nick..."
+carryBox.TextColor3 = Color3.new(1, 1, 1)
+carryBox.Font = Enum.Font.Gotham
+carryBox.TextSize = 11
+carryBox.Parent = body
+
+local listFrame = Instance.new("ScrollingFrame")
+listFrame.Size = UDim2.new(1, 0, 1, -56)
+listFrame.Position = UDim2.new(0, 0, 0, 56)
+listFrame.BackgroundColor3 = Color3.fromRGB(24, 21, 34)
+listFrame.BorderSizePixel = 0
+listFrame.ScrollBarThickness = 4
+listFrame.Parent = body
+
+local layout = Instance.new("UIListLayout")
+layout.Padding = UDim.new(0, 4)
+layout.Parent = listFrame
+
+local function findPlayerByPartial(name)
+	name = string.lower(name)
+	if name == "" then return nil end
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= player and (string.find(string.lower(p.Name), name, 1, true) or string.find(string.lower(p.DisplayName), name, 1, true)) then
+			return p
+		end
+	end
+	return nil
+end
+
+carryBox.FocusLost:Connect(function()
+	carryTarget = findPlayerByPartial(carryBox.Text)
+	if carryTarget then
+		carryBox.Text = carryTarget.Name
+	else
+		carryBox.Text = ""
+	end
+end)
+
+speedBox.FocusLost:Connect(function()
+	local n = tonumber(speedBox.Text)
+	if n and n > 0 then
+		flySpeed = math.clamp(n, 5, 300)
+	end
+	speedBox.Text = tostring(flySpeed)
+end)
+
+local function rebuildList()
+	for _, child in ipairs(listFrame:GetChildren()) do
+		if child:IsA("Frame") then child:Destroy() end
+	end
+
+	for i, item in ipairs(savedCoords) do
+		local row = Instance.new("Frame")
+		row.Size = UDim2.new(1, -6, 0, 24)
+		row.BackgroundColor3 = Color3.fromRGB(36, 32, 52)
+		row.BorderSizePixel = 0
+		row.Parent = listFrame
+
+		local lbl = Instance.new("TextLabel")
+		lbl.Size = UDim2.new(0.42, 0, 1, 0)
+		lbl.Position = UDim2.new(0, 4, 0, 0)
+		lbl.BackgroundTransparency = 1
+		lbl.Text = item.name
+		lbl.TextColor3 = Color3.new(1, 1, 1)
+		lbl.Font = Enum.Font.Gotham
+		lbl.TextSize = 10
+		lbl.TextXAlignment = Enum.TextXAlignment.Left
+		lbl.Parent = row
+
+		local tpBtn = Instance.new("TextButton")
+		tpBtn.Size = UDim2.new(0.18, 0, 0.8, 0)
+		tpBtn.Position = UDim2.new(0.43, 0, 0.1, 0)
+		tpBtn.BackgroundColor3 = Color3.fromRGB(70, 130, 90)
+		tpBtn.Text = "TP"
+		tpBtn.TextColor3 = Color3.new(1, 1, 1)
+		tpBtn.Font = Enum.Font.GothamBold
+		tpBtn.TextSize = 9
+		tpBtn.Parent = row
+
+		local flyBtn = Instance.new("TextButton")
+		flyBtn.Size = UDim2.new(0.20, 0, 0.8, 0)
+		flyBtn.Position = UDim2.new(0.62, 0, 0.1, 0)
+		flyBtn.BackgroundColor3 = Color3.fromRGB(115, 70, 195)
+		flyBtn.Text = "Voo"
+		flyBtn.TextColor3 = Color3.new(1, 1, 1)
+		flyBtn.Font = Enum.Font.GothamBold
+		flyBtn.TextSize = 9
+		flyBtn.Parent = row
+
+		local delBtn = Instance.new("TextButton")
+		delBtn.Size = UDim2.new(0.14, 0, 0.8, 0)
+		delBtn.Position = UDim2.new(0.83, 0, 0.1, 0)
+		delBtn.BackgroundColor3 = Color3.fromRGB(165, 45, 65)
+		delBtn.Text = "X"
+		delBtn.TextColor3 = Color3.new(1, 1, 1)
+		delBtn.Font = Enum.Font.GothamBold
+		delBtn.TextSize = 9
+		delBtn.Parent = row
+
+		tpBtn.MouseButton1Click:Connect(function()
+			instantTP(item.cf)
+		end)
+
+		flyBtn.MouseButton1Click:Connect(function()
+			flyTo(item.cf)
+		end)
+
+		delBtn.MouseButton1Click:Connect(function()
+			table.remove(savedCoords, i)
+			rebuildList()
+		end)
+	end
+
+	listFrame.CanvasSize = UDim2.new(0, 0, 0, layout.AbsoluteContentSize.Y + 6)
+end
+
+saveBtn.MouseButton1Click:Connect(function()
+	local root = getRoot()
+	if not root then return end
+	table.insert(savedCoords, {
+		name = "Coord " .. tostring(#savedCoords + 1),
+		cf = root.CFrame
+	})
+	rebuildList()
+end)
+
+stopBtn.MouseButton1Click:Connect(stopFlight)
+
+local minimized = false
+minBtn.MouseButton1Click:Connect(function()
+	minimized = not minimized
+	body.Visible = not minimized
+	main.Size = minimized and UDim2.new(0, 240, 0, 28) or UDim2.new(0, 240, 0, 250)
+	minBtn.Text = minimized and "+" or "-"
+end)
+
+closeBtn.MouseButton1Click:Connect(function()
+	stopFlight()
+	screenGui:Destroy()
+end)
+
+UserInputService.InputBegan:Connect(function(input, gp)
+	if not gp and input.KeyCode == Enum.KeyCode.Space and flying then
+		stopFlight()
+	end
+end)
